@@ -47,7 +47,7 @@ class RealMetadataTrackAPI(val spotifyGQLClient: SpotifyGQLClient) : MetadataTra
         // Spotify web player uses). Fall back to the old playlist lookup if that fails or is empty.
         val library = runCatching {
             spotifyGQLClient.library.savedTracks(offset = paging.offset, limit = paging.limit)
-        }.getOrNull()?.data?.me?.library
+        }.getOrNull()?.data?.me?.library?.page
         if (library != null && library.items.isNotEmpty()) {
             return PaginationResult(
                 items = library.items.mapNotNull { it.toMetadataTrack() },

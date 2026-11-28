@@ -93,13 +93,27 @@ data class LibrarySavedTracksResponse(
 ) {
     @Serializable
     data class Data(
-        val me: Me,
+        val me: Me? = null,
     )
 
     @Serializable
     data class Me(
-        val library: UserLibraryTrackPage
+        val library: LibraryNode? = null,
     )
+
+    /**
+     * Hafara: the web player answers `me.library.tracks.{items,totalCount}`; older builds
+     * answered `me.library.{items,totalCount}`. Accept both shapes.
+     */
+    @Serializable
+    data class LibraryNode(
+        val tracks: UserLibraryTrackPage? = null,
+        val items: List<io.github.sonic_liberation.spotify_gql_client.gql.UserLibraryTrackResponse> = emptyList(),
+        val totalCount: Int = 0,
+    ) {
+        val page: UserLibraryTrackPage
+            get() = tracks ?: UserLibraryTrackPage(items = items, totalCount = totalCount)
+    }
 }
 
 @Serializable
