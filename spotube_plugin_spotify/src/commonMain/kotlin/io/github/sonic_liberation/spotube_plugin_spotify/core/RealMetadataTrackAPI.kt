@@ -43,6 +43,18 @@ class RealMetadataTrackAPI(val spotifyGQLClient: SpotifyGQLClient) : MetadataTra
 
     override suspend fun savedTracks(pagination: PaginationStrategy?): PaginationResult<MetadataTrack> {
         val paging = pagination.getOffsetOrDefault()
+        // Hafara: the user's real "Liked Songs" come from fetchLibraryTracks (the query the
+        // Spotify web player uses). Fall back to the old playlist lookup if that fails or is empty.
+        val library = runCatching {
+            spotifyGQLClient.library.savedTracks(offset = paging.offset, limit = paging.limit)
+        }.getOrNull()?.data?.me?.library
+        if (library != null && library.items.isNotEmpty()) {
+            return PaginationResult(
+                items = library.items.mapNotNull { it.toMetadataTrack() },
+                totalCount = library.totalCount,
+                nextPagination = paging.nextOffset(library.items.size),
+            )
+        }
         val response = spotifyGQLClient.playlist.fetchPlaylist(
             uri = "spotify:playlist:37i9dQZF1F5p3rmiWPIYgZ",
             offset = paging.offset,
