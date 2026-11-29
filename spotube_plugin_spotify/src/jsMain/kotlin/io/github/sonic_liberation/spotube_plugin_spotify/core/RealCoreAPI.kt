@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import net.swiftzer.semver.SemVer
 import kotlin.js.Date
@@ -103,7 +104,33 @@ class RealCoreAPI(
     private val loggedInStateFlow = MutableStateFlow(false)
     override val loggedInFlow = loggedInStateFlow.asStateFlow()
 
+    private val refreshLock = Mutex()
+    private var lastRefreshAt = 0L
+
+    /** Hafara: on-demand refresh used by every GQL request (see SpotifyGQLBaseClient.send). */
+    private suspend fun refreshNow(force: Boolean) {
+        // No try/finally around suspend calls: Zipline's QuickJS compiler rejects it.
+        refreshLock.lock()
+        var failure: Throwable? = null
+        val creds = SpotifyGQLBaseClient.credentials
+        if (creds != null) {
+            val now = Clock.System.now().toEpochMilliseconds()
+            val stale = creds.expiration - now <= REFRESH_MARGIN_MILLIS
+            // A concurrent request may already have refreshed while we waited for the lock.
+            if (stale || (force && now - lastRefreshAt > 10_000L)) {
+                try {
+                    storeSession(credentialsFromCookie(creds.cookies))
+                    lastRefreshAt = Clock.System.now().toEpochMilliseconds()
+                } catch (e: Throwable) {
+                    failure = e
+                }
+            }
+        }
+        refreshLock.unlock()
+        if (failure != null) console.log("[RealCoreAPI.refreshNow] ${failure.message}")
+    }
     init {
+        SpotifyGQLBaseClient.refresher = { force -> refreshNow(force) }
         scope.launch {
             restoreSession()
             scheduleForRefresh()
@@ -230,7 +257,6 @@ class RealCoreAPI(
 
         console.log("Requesting token with URL: $accessTokenUrl")
         console.log("Requesting token with User-Agent: $userAgent")
-        console.log("Requesting token with sp_dc: $spDc")
 
         return client.get {
             url(accessTokenUrl)

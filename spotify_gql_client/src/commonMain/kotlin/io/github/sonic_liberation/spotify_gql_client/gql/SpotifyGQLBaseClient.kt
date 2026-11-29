@@ -40,6 +40,9 @@ abstract class SpotifyGQLBaseClient(protected val client: HttpClientAPI) {
         const val SPOTIFY_GQL_ENDPOINT = "https://api-partner.spotify.com/pathfinder/v2/query"
         const val SPOTIFY_REST_ENDPOINT = "https://spclient.wg.spotify.com"
         var credentials: CredentialsFromCookieResult? = null
+
+        /** Set by the plugin core: fetches a new access token. force = Spotify rejected the current one. */
+        var refresher: (suspend (force: Boolean) -> Unit)? = null
         fun getDefaultHeaders() = mapOf(
             "Content-Type" to "application/json",
             "Accept" to "application/json",
@@ -162,76 +165,59 @@ abstract class SpotifyGQLBaseClient(protected val client: HttpClientAPI) {
     protected fun mergeHeaders(requestHeaders: Map<String, String>? = null): Map<String, String> =
         getDefaultHeaders() + (requestHeaders ?: emptyMap())
 
-    protected suspend inline fun <reified T> get(
+    /**
+     * Hafara: one place for every request. Refreshes a token that is about to expire before
+     * sending, and refreshes + retries once when Spotify still answers 401 (the app may have
+     * been frozen in the background so the timer-based refresh never ran).
+     */
+    @OptIn(kotlin.time.ExperimentalTime::class)
+    protected suspend fun send(
+        method: HttpMethod,
         url: String,
-        requestHeaders: Map<String, String>? = null,
-    ): T? {
-        val res = client.request(HttpMethod.Get, url, mergeHeaders(requestHeaders), null)
+        requestHeaders: Map<String, String>?,
+        body: String?,
+    ): String? {
+        val refresh = refresher
+        val creds = credentials
+        if (refresh != null && creds != null &&
+            creds.expiration - kotlin.time.Clock.System.now().toEpochMilliseconds() <= 60_000L
+        ) {
+            refresh(false)
+        }
+        var res = client.request(method, url, mergeHeaders(requestHeaders), body)
+        if (res.statusCode == 401 && refresh != null) {
+            refresh(true)
+            res = client.request(method, url, mergeHeaders(requestHeaders), body)
+        }
         if (res.statusCode >= 400) {
             throw Exception("Spotify GQL request failed with status code ${res.statusCode} and body ${res.body}")
         }
-
-        if (res.body == null || res.body!!.isBlank()) {
-            return null
-        }
-
-        return json.decodeFromString<T>(res.body!!)
+        return res.body?.takeIf { it.isNotBlank() }
     }
+
+    protected suspend inline fun <reified T> get(
+        url: String,
+        requestHeaders: Map<String, String>? = null,
+    ): T? = send(HttpMethod.Get, url, requestHeaders, null)?.let { json.decodeFromString<T>(it) }
 
     protected suspend inline fun <reified T, reified B> post(
         url: String,
         body: B,
         requestHeaders: Map<String, String>? = null,
-    ): T? {
-        val bodyJson = json.encodeToString(body)
-
-        val res = client.request(HttpMethod.Post, url, mergeHeaders(requestHeaders), bodyJson)
-        if (res.statusCode >= 400) {
-            throw Exception("Spotify GQL request failed with status code ${res.statusCode} and body ${res.body}")
-        }
-
-        if (res.body == null || res.body!!.isBlank()) {
-            return null
-        }
-
-        return json.decodeFromString<T>(res.body!!)
-    }
+    ): T? = send(HttpMethod.Post, url, requestHeaders, json.encodeToString(body))
+        ?.let { json.decodeFromString<T>(it) }
 
     protected suspend inline fun <reified T, reified B> put(
         url: String,
         body: B,
         requestHeaders: Map<String, String>? = null,
-    ): T? {
-        val bodyJson = json.encodeToString(body)
-
-        val res = client.request(HttpMethod.Put, url, mergeHeaders(requestHeaders), bodyJson)
-        if (res.statusCode >= 400) {
-            throw Exception("Spotify GQL request failed with status code ${res.statusCode} and body ${res.body}")
-        }
-
-        if (res.body == null || res.body!!.isBlank()) {
-            return null
-        }
-
-        return json.decodeFromString<T>(res.body!!)
-    }
-
+    ): T? = send(HttpMethod.Put, url, requestHeaders, json.encodeToString(body))
+        ?.let { json.decodeFromString<T>(it) }
 
     protected suspend inline fun <reified T, reified B> delete(
         url: String,
         requestHeaders: Map<String, String>? = null,
         body: B,
-    ): T? {
-        val bodyJson = json.encodeToString(body)
-        val res = client.request(HttpMethod.Delete, url, mergeHeaders(requestHeaders), bodyJson)
-        if (res.statusCode >= 400) {
-            throw Exception("Spotify GQL request failed with status code ${res.statusCode} and body ${res.body}")
-        }
-
-        if (res.body == null || res.body!!.isBlank()) {
-            return null
-        }
-
-        return json.decodeFromString<T>(res.body!!)
-    }
+    ): T? = send(HttpMethod.Delete, url, requestHeaders, json.encodeToString(body))
+        ?.let { json.decodeFromString<T>(it) }
 }
