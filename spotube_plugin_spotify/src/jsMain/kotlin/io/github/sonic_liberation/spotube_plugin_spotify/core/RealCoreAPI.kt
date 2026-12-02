@@ -345,13 +345,24 @@ class RealCoreAPI(
                     ) else url
 
                 val hasMatch = exp.matches(safeUrl)
-
-                if (hasMatch) {
+                // Hafara: email-code and other sign-in flows redirect to pages other than /status,
+                // so also finish as soon as a Spotify page has the sp_dc cookie. A failed attempt
+                // is retried on the next page change instead of silently ending the login.
+                val onSpotify = listOf(
+                    "https://accounts.spotify.com/",
+                    "https://open.spotify.com/",
+                    "https://www.spotify.com/",
+                    "https://spotify.com/",
+                ).any { safeUrl.startsWith(it) }
+                if (hasMatch || onSpotify) {
                     val cookies = webView.getCookies("https://spotify.com")
-                    storeSession(credentialsFromCookie(cookies))
-                    webView.exitWebView()
-                    loggedInStateFlow.value = true
-                    scheduleForRefresh()
+                    if (!hasMatch && cookies.none { it.name == "sp_dc" }) return@onEach
+                    runCatching { storeSession(credentialsFromCookie(cookies)) }
+                        .onSuccess {
+                            webView.exitWebView()
+                            loggedInStateFlow.value = true
+                            scheduleForRefresh()
+                        }
                 }
             }.launchIn(scope)
 
