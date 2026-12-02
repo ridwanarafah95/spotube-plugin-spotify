@@ -345,29 +345,15 @@ class RealCoreAPI(
                     ) else url
 
                 val hasMatch = exp.matches(safeUrl)
-                // Hafara: email-code and other sign-in flows redirect to pages other than /status,
-                // so also finish as soon as a Spotify page has the sp_dc cookie. A failed attempt
-                // is retried on the next page change instead of silently ending the login.
-                val onSpotify = listOf(
-                    "https://accounts.spotify.com/",
-                    "https://open.spotify.com/",
-                    "https://www.spotify.com/",
-                    "https://spotify.com/",
-                ).any { safeUrl.startsWith(it) }
-                if (hasMatch || onSpotify) {
+                // Hafara diagnostics: host and path only (no query, no cookie values).
+                val where = safeUrl.substringBefore("?").removePrefix("https://")
+                console.warn("[Hafara login] page=$where")
+                if (hasMatch) {
                     val cookies = webView.getCookies("https://spotify.com")
-                    // Hafara diagnostics: host and path only (no query, no cookie values).
-                    val where = safeUrl.substringBefore("?").removePrefix("https://")
-                    console.warn("[Hafara login] page=$where sp_dc=${cookies.any { it.name == "sp_dc" }} cookies=${cookies.size}")
-                    if (!hasMatch && cookies.none { it.name == "sp_dc" }) return@onEach
-                    runCatching { storeSession(credentialsFromCookie(cookies)) }
-                        .onSuccess {
-                            console.warn("[Hafara login] session stored")
-                            webView.exitWebView()
-                            loggedInStateFlow.value = true
-                            scheduleForRefresh()
-                        }
-                        .onFailure { console.warn("[Hafara login] token failed: ${it.message}") }
+                    storeSession(credentialsFromCookie(cookies))
+                    webView.exitWebView()
+                    loggedInStateFlow.value = true
+                    scheduleForRefresh()
                 }
             }.launchIn(scope)
 
